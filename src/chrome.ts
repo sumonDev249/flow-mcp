@@ -41,8 +41,8 @@ async function cdpUp(): Promise<boolean> {
   }
 }
 
-// Real Chrome with a dedicated profile: Google sign-in works normally and the
-// session persists, while the user's everyday profile is never touched.
+// Modern Chrome requires a non-default data directory for remote debugging.
+// Keep the Flow sign-in in its own persistent profile.
 export function chromeExecutable(): string {
   const chromePath = CHROME_PATHS.find((p) => existsSync(p));
   if (!chromePath) throw new Error("Google Chrome not found. Set FLOW_MCP_CHROME to the Chrome executable path.");
@@ -52,29 +52,32 @@ export function chromeExecutable(): string {
 async function launchChrome(): Promise<void> {
   const chromePath = chromeExecutable();
   mkdirSync(PROFILE_DIR, { recursive: true });
-  const child = spawn(
-    chromePath,
-    [
-      `--user-data-dir=${PROFILE_DIR}`,
-      `--remote-debugging-port=${CDP_PORT}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      inEnglish(FLOW_URL),
-    ],
-    { detached: true, stdio: "ignore" },
-  );
+  const args = [
+    `--user-data-dir=${PROFILE_DIR}`,
+    `--remote-debugging-port=${CDP_PORT}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    inEnglish(FLOW_URL),
+  ];
+
+  const child = spawn(chromePath, args, { detached: true, stdio: "ignore" });
   child.unref();
+
   for (let i = 0; i < 40; i++) {
     if (await cdpUp()) return;
     await new Promise((r) => setTimeout(r, 500));
   }
-  throw new Error(`Chrome started but CDP port ${CDP_PORT} never came up.`);
+
+  throw new Error(
+    `Chrome started but CDP port ${CDP_PORT} never came up. ` +
+    `Close only the Flow Chrome window using profile ${PROFILE_DIR}, then run npm run login again.`,
+  );
 }
 
 export async function getBrowser(): Promise<Browser> {
   if (browser?.isConnected()) return browser;
   if (!(await cdpUp())) await launchChrome();
-  browser = await chromium.connectOverCDP(CDP_URL);
+  browser = await chromium.connectOverCDP(CDP_URL, { noDefaults: true });
   return browser;
 }
 
